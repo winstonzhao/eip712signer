@@ -262,7 +262,7 @@
 }
 
 .form-group textarea.message-textarea {
-  min-height: 200px;
+  min-height: 400px;
 }
 
 .form-group input {

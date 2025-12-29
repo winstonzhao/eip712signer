@@ -1,46 +1,48 @@
 import { useState, useCallback } from 'react'
 import './App.css'
 
-const DEFAULT_DOMAIN = `{
-  "name": "MyDApp",
-  "version": "1",
-  "chainId": 1,
-  "verifyingContract": "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"
-}`
-
-const DEFAULT_TYPES = `{
-  "Person": [
-    { "name": "name", "type": "string" },
-    { "name": "wallet", "type": "address" }
-  ],
-  "Mail": [
-    { "name": "from", "type": "Person" },
-    { "name": "to", "type": "Person" },
-    { "name": "contents", "type": "string" }
-  ]
-}`
-
-const DEFAULT_MESSAGE = `{
-  "from": {
-    "name": "Alice",
-    "wallet": "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"
+const DEFAULT_COMPLETE_MESSAGE = `{
+  "types": {
+    "EIP712Domain": [
+      { "name": "name", "type": "string" },
+      { "name": "version", "type": "string" },
+      { "name": "chainId", "type": "uint256" },
+      { "name": "verifyingContract", "type": "address" }
+    ],
+    "Person": [
+      { "name": "name", "type": "string" },
+      { "name": "wallet", "type": "address" }
+    ],
+    "Mail": [
+      { "name": "from", "type": "Person" },
+      { "name": "to", "type": "Person" },
+      { "name": "contents", "type": "string" }
+    ]
   },
-  "to": {
-    "name": "Bob",
-    "wallet": "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"
+  "primaryType": "Mail",
+  "domain": {
+    "name": "MyDApp",
+    "version": "1",
+    "chainId": 1,
+    "verifyingContract": "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"
   },
-  "contents": "Hello, Bob!"
+  "message": {
+    "from": {
+      "name": "Alice",
+      "wallet": "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"
+    },
+    "to": {
+      "name": "Bob",
+      "wallet": "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"
+    },
+    "contents": "Hello, Bob!"
+  }
 }`
-
-const DEFAULT_PRIMARY_TYPE = "Mail"
 
 function App() {
   const [account, setAccount] = useState(null)
   const [chainId, setChainId] = useState(null)
-  const [domain, setDomain] = useState(DEFAULT_DOMAIN)
-  const [types, setTypes] = useState(DEFAULT_TYPES)
-  const [primaryType, setPrimaryType] = useState(DEFAULT_PRIMARY_TYPE)
-  const [message, setMessage] = useState(DEFAULT_MESSAGE)
+  const [completeMessage, setCompleteMessage] = useState(DEFAULT_COMPLETE_MESSAGE)
   const [signature, setSignature] = useState('')
   const [error, setError] = useState('')
   const [isConnecting, setIsConnecting] = useState(false)
@@ -101,23 +103,30 @@ function App() {
     setSignature('')
 
     try {
-      const domainObj = JSON.parse(domain)
-      const typesObj = JSON.parse(types)
-      const messageObj = JSON.parse(message)
+      const typedData = JSON.parse(completeMessage)
 
-      const typedData = {
-        types: {
-          EIP712Domain: [
-            { name: "name", type: "string" },
-            { name: "version", type: "string" },
-            { name: "chainId", type: "uint256" },
-            { name: "verifyingContract", type: "address" }
-          ],
-          ...typesObj
-        },
-        primaryType,
-        domain: domainObj,
-        message: messageObj
+      // Validate required fields
+      if (!typedData.types || !typedData.primaryType || !typedData.domain || !typedData.message) {
+        throw new Error('Invalid EIP-712 message: missing required fields (types, primaryType, domain, message)')
+      }
+
+      // Check if we need to switch chains
+      const targetChainId = typedData.domain.chainId
+      if (targetChainId && targetChainId !== chainId) {
+        const targetChainHex = '0x' + Number(targetChainId).toString(16)
+        try {
+          await window.ethereum.request({
+            method: 'wallet_switchEthereumChain',
+            params: [{ chainId: targetChainHex }]
+          })
+          setChainId(Number(targetChainId))
+        } catch (switchError) {
+          // Chain not added to wallet
+          if (switchError.code === 4902) {
+            throw new Error(`Chain ${targetChainId} not found in wallet. Please add it manually.`)
+          }
+          throw switchError
+        }
       }
 
       const sig = await window.ethereum.request({
@@ -135,7 +144,7 @@ function App() {
     } finally {
       setIsSigning(false)
     }
-  }, [account, domain, types, primaryType, message])
+  }, [account, completeMessage, chainId])
 
   const copyToClipboard = useCallback(async (text) => {
     try {
@@ -239,54 +248,15 @@ function App() {
         )}
 
         <div className="form-grid">
-          <div className="form-group">
-            <label>
-              <span className="label-text">Domain</span>
-              <span className="label-hint">EIP-712 domain separator</span>
-            </label>
-            <textarea
-              value={domain}
-              onChange={(e) => setDomain(e.target.value)}
-              placeholder="Enter domain JSON..."
-              spellCheck="false"
-            />
-          </div>
-
-          <div className="form-group">
-            <label>
-              <span className="label-text">Types</span>
-              <span className="label-hint">Type definitions (excluding EIP712Domain)</span>
-            </label>
-            <textarea
-              value={types}
-              onChange={(e) => setTypes(e.target.value)}
-              placeholder="Enter types JSON..."
-              spellCheck="false"
-            />
-          </div>
-
           <div className="form-group full-width">
             <label>
-              <span className="label-text">Primary Type</span>
-              <span className="label-hint">The main type being signed</span>
-            </label>
-            <input
-              type="text"
-              value={primaryType}
-              onChange={(e) => setPrimaryType(e.target.value)}
-              placeholder="e.g., Mail, Order, Permit"
-            />
-          </div>
-
-          <div className="form-group full-width">
-            <label>
-              <span className="label-text">Message</span>
-              <span className="label-hint">The structured data to sign</span>
+              <span className="label-text">EIP-712 Message</span>
+              <span className="label-hint">Complete typed data object with types, primaryType, domain, and message</span>
             </label>
             <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Enter message JSON..."
+              value={completeMessage}
+              onChange={(e) => setCompleteMessage(e.target.value)}
+              placeholder="Paste complete EIP-712 message JSON..."
               className="message-textarea"
               spellCheck="false"
             />
